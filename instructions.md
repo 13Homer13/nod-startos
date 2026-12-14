@@ -33,8 +33,10 @@ Run **Connect Local Services** and pick Ollama, llama.cpp or Strata. Nod restart
 models show up in **Settings → Models**. The engine must be installed and running; StartOS
 tells you if it isn't. Pick **None** to stop using it.
 
-If n8n is installed, the action also shows n8n's address. In Nod, open **Apps → n8n**, paste
-that address, and add a token from **Settings → Instance-level MCP** in n8n.
+## Connect n8n on this server
+
+Run **Connect n8n** to get n8n's address. In Nod, open **Apps → n8n**, paste that address,
+and add a token from **Settings → Instance-level MCP** in n8n.
 
 ## Good to know
 

@@ -1,7 +1,7 @@
 import { i18n } from '../i18n'
 import { sdk } from '../sdk'
 import { storeJson } from '../fileModels/store'
-import { engineAddress, n8nAddress } from '../localAi'
+import { engineAddress } from '../localAi'
 import { isLocalAiEngine, localAiEngines } from '../utils'
 
 const { InputSpec, Value } = sdk
@@ -28,7 +28,7 @@ export const connectLocalServices = sdk.Action.withInput(
   async () => ({
     name: i18n('Connect Local Services'),
     description: i18n(
-      'Use an AI engine running on this server (Ollama, llama.cpp or Strata) as a model in Nod, and show the address for connecting n8n.',
+      'Use an AI engine running on this server (Ollama, llama.cpp or Strata) as a model in Nod.',
     ),
     warning: null,
     allowedStatuses: 'any',
@@ -48,7 +48,6 @@ export const connectLocalServices = sdk.Action.withInput(
 
     const engineAddr =
       engine === 'none' ? null : await engineAddress(effects, engine).once()
-    const n8n = await n8nAddress(effects).once()
 
     const message =
       engine === 'none'
@@ -67,25 +66,7 @@ export const connectLocalServices = sdk.Action.withInput(
       version: '1',
       title: i18n('Connect Local Services'),
       message,
-      result: n8n
-        ? {
-            type: 'group',
-            value: [
-              {
-                type: 'single',
-                name: i18n('n8n Address'),
-                description: i18n(
-                  'To connect n8n, open Apps > n8n in Nod and paste this address, with a token from Settings > Instance-level MCP in n8n.',
-                ),
-                value: `http://${n8n}`,
-                masked: false,
-                copyable: true,
-                qr: false,
-                launchable: false,
-              },
-            ],
-          }
-        : null,
+      result: null,
     }
   },
 )

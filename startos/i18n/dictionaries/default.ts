@@ -33,13 +33,16 @@ const dict = {
   'An AI engine on this server for Nod to use. It appears in Nod under Settings > Models.': 21,
   None: 22,
   'Connect Local Services': 23,
-  'Use an AI engine running on this server (Ollama, llama.cpp or Strata) as a model in Nod, and show the address for connecting n8n.': 24,
+  'Use an AI engine running on this server (Ollama, llama.cpp or Strata) as a model in Nod.': 24,
   'Nod no longer uses an AI engine from this server. Nod restarts to apply the change.': 25,
   'Nod restarts and connects to the engine. Its models appear in Nod under Settings > Models.': 26,
   'The engine is not installed. Install it, and StartOS will connect it to Nod once it is running.': 27,
   'An AI engine on this server that Nod uses as its model server': 28,
-  'n8n Address': 29,
   'To connect n8n, open Apps > n8n in Nod and paste this address, with a token from Settings > Instance-level MCP in n8n.': 30,
+  // actions/connectN8n.ts
+  'Connect n8n': 31,
+  'Show the address for connecting n8n on this server to Nod.': 32,
+  'n8n is not installed on this server. Install it, then run this action again.': 33,
 } as const
 
 /**

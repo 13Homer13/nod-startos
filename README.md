@@ -120,9 +120,12 @@ An important **Set Primary URL** task is raised too, and stays until a URL is ch
 - **Set Primary URL** (`set-primary-url`): picks the address Nod accepts and puts in its
   links. Nod restarts, and the other addresses then answer 403.
 - **Connect Local Services** (`connect-local-services`): chooses Ollama, llama.cpp, Strata or none as
-  Nod's managed model server; Nod restarts to apply it. If n8n is installed, the result also
-  shows n8n's bridge address, for Nod's built-in n8n app (Apps > n8n, with a token from n8n's
-  instance-level MCP settings). Safe to repeat.
+  Nod's managed model server; Nod restarts to apply it. Safe to repeat.
+- **Connect n8n** (`connect-n8n`): shows n8n's bridge address (`http://startos.internal:<port>`)
+  for Nod's built-in n8n app (Apps > n8n, with a token from n8n's instance-level MCP
+  settings), or says n8n is not installed. Changes nothing; safe to repeat. Nod accepting this
+  address is read from upstream source (its n8n path falls back to a local transport that
+  allows plain HTTP to private addresses); a full connect has not been tested.
 
 ## Tasks
 
@@ -195,7 +198,7 @@ dependencies: ['ollama (optional)', 'llama-cpp (optional)', 'strata (optional)']
 interfaces:
   ui: { port: 4310, protocol: 'http, via the StartOS proxy' }
 actions:
-  ['connect', 'reset-auth-token', 'set-primary-url', 'connect-local-services']
+  ['connect', 'reset-auth-token', 'set-primary-url', 'connect-local-services', 'connect-n8n']
 tasks: ['connect (critical, no auth token)', 'set-primary-url (important)']
 health_checks: ['Database', 'Browser', 'Workspace', 'Web Interface']
 ```
