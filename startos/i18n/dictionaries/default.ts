@@ -12,11 +12,16 @@ const dict = {
   URL: 6,
   // init/index.ts
   'Choose the address Nod serves its interface at.': 7,
-  // actions/showAuthToken.ts
-  'Show Auth Token': 8,
-  'Display the token to enter on the Nod sign-in page.': 9,
-  'Authentication Token': 10,
-  'Enter this token on the Nod sign-in page to connect.': 11,
+  // actions/connect.ts
+  'Connect to Nod': 8,
+  'Show the sign-in link and token for the Nod web interface. Opening the link signs you in automatically.': 9,
+  'Sign-in Link': 10,
+  'Open or scan to sign in. The token below is the fallback.': 11,
+  'Authentication Token': 12,
+  'Paste this on the Nod sign-in page if the link does not work.': 13,
+  'Open the link, scan the QR code, or paste the token to sign in to Nod.': 14,
+  // init/watchConnect.ts
+  'Get the sign-in link or token for the Nod web interface.': 15,
 } as const
 
 /**
