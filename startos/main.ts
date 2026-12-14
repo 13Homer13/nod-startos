@@ -3,20 +3,37 @@ import { sdk } from './sdk'
 import { uiPort } from './utils'
 import { primaryUrl } from './primaryUrl'
 import { secrets } from './fileModels/secrets'
-import { aiConfig } from './fileModels/aiConfig'
+import { storeJson } from './fileModels/store'
+import { engineAddress, isLocalAiEngine, readEngineKey } from './localAi'
+import { localAiEngines } from './utils'
 
 export const main = sdk.setupMain(async ({ effects }) => {
   console.info(i18n('Starting Nod!'))
 
   const publicUrl = await primaryUrl.bestUsable(effects).const()
   const store = (await secrets.read().const(effects))!
-  if (!store.dbPassword) throw new Error('The database password is missing from secrets.json.')
+  if (!store.dbPassword)
+    throw new Error('The database password is missing from secrets.json.')
   if (!store.authToken || store.authToken.length < 43)
-    throw new Error('The auth token is missing from secrets.json (must be at least 43 characters).')
-  const ai = (await aiConfig.read().const(effects))!
-  const aiEnv = Object.fromEntries(
-    Object.entries(ai).filter(([, value]) => value !== ''),
-  )
+    throw new Error(
+      'The auth token is missing from secrets.json (must be at least 43 characters).',
+    )
+
+  // Connect Local Services: Nod's managed OpenAI-compatible model server. Absent
+  // address or key means absent env (service-to-service.md), never a placeholder.
+  const engine = await storeJson.read((s) => s.localAi).const(effects)
+  const localAiEnv: Record<string, string> = {}
+  if (engine && isLocalAiEngine(engine)) {
+    const addr = await engineAddress(effects, engine).const()
+    const key = localAiEngines[engine].keyed
+      ? await readEngineKey(effects, engine, addr)
+      : null
+    if (addr && (key || !localAiEngines[engine].keyed)) {
+      localAiEnv.LLM_PROVIDER = 'compatible'
+      localAiEnv.OPENAI_COMPATIBLE_BASE_URL = `http://${addr}/v1`
+      if (key) localAiEnv.OPENAI_COMPATIBLE_API_KEY = key
+    }
+  }
 
   const postgresSub = sdk.SubContainer.of(
     effects,
@@ -94,8 +111,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
     'data-sub',
   )
 
-  return sdk
-    .Daemons.of(effects)
+  return sdk.Daemons.of(effects)
     .addDaemon('postgres', {
       subcontainer: postgresSub,
       exec: {
@@ -109,9 +125,13 @@ export const main = sdk.setupMain(async ({ effects }) => {
       ready: {
         display: 'Database',
         fn: () =>
-          sdk.healthCheck.runHealthScript(['pg_isready', '-U', 'nod'], postgresSub, {
-            errorMessage: 'PostgreSQL is not ready',
-          }),
+          sdk.healthCheck.runHealthScript(
+            ['pg_isready', '-U', 'nod'],
+            postgresSub,
+            {
+              errorMessage: 'PostgreSQL is not ready',
+            },
+          ),
       },
       requires: [],
     })
@@ -126,9 +146,13 @@ export const main = sdk.setupMain(async ({ effects }) => {
       ready: {
         display: 'Browser',
         fn: () =>
-          sdk.healthCheck.runHealthScript(['test', '-S', '/data/control.sock'], browserSub, {
-            errorMessage: 'The browser is not ready',
-          }),
+          sdk.healthCheck.runHealthScript(
+            ['test', '-S', '/data/control.sock'],
+            browserSub,
+            {
+              errorMessage: 'The browser is not ready',
+            },
+          ),
       },
       requires: ['data-ownership'],
     })
@@ -138,9 +162,13 @@ export const main = sdk.setupMain(async ({ effects }) => {
       ready: {
         display: 'Workspace',
         fn: () =>
-          sdk.healthCheck.runHealthScript(['test', '-d', '/workspace'], workspaceSub, {
-            errorMessage: 'The workspace is not ready',
-          }),
+          sdk.healthCheck.runHealthScript(
+            ['test', '-d', '/workspace'],
+            workspaceSub,
+            {
+              errorMessage: 'The workspace is not ready',
+            },
+          ),
       },
       requires: ['data-ownership'],
     })
@@ -161,7 +189,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
           NOD_AUTH_TOKEN: store.authToken,
           NOD_VAULT_KEY: store.vaultKey,
           ...(publicUrl ? { NOD_PUBLIC_URL: publicUrl } : {}),
-          ...aiEnv,
+          ...localAiEnv,
         },
       },
       ready: {

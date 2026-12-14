@@ -13,15 +13,21 @@ export const manifest = setupManifest({
   volumes: ['main', 'postgres', 'startos'],
   images: {
     nod: {
-      source: { dockerBuild: { workdir: '.', dockerfile: 'Dockerfile.server' } },
+      source: {
+        dockerBuild: { workdir: '.', dockerfile: 'Dockerfile.server' },
+      },
       arch: ['x86_64'],
     },
     browser: {
-      source: { dockerBuild: { workdir: '.', dockerfile: 'Dockerfile.browser' } },
+      source: {
+        dockerBuild: { workdir: '.', dockerfile: 'Dockerfile.browser' },
+      },
       arch: ['x86_64'],
     },
     workspace: {
-      source: { dockerBuild: { workdir: '.', dockerfile: 'Dockerfile.workspace' } },
+      source: {
+        dockerBuild: { workdir: '.', dockerfile: 'Dockerfile.workspace' },
+      },
       arch: ['x86_64'],
     },
     postgres: {

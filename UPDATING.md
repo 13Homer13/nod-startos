@@ -1,18 +1,38 @@
 # Updating the upstream version
 
-<!--
-TODO: Describe what "upstream" means for Nod (a Docker image pinned by tag, a git
-submodule, or a self-built image) and how to track its version, one subsection per pinned
-source. This file is the bump recipe and nothing else: no version, migration or release-note
-rules, no test plan, no design notes. See project-structure.md § UPDATING.md in the packaging
-guide. Remove these comments.
--->
+Upstream is the `upstream-project` git submodule (`https://github.com/n8n-io/nod`), pinned to
+a `nod-v*` release tag. The three root Dockerfiles build the `nod`, `browser` and `workspace`
+images from it; `postgres` is the `postgres:17-alpine` tag in `startos/manifest/index.ts`.
 
 ## Determining the upstream version
 
-<!-- TODO: where the current pin lives in startos/manifest/index.ts, and how to fetch the
-     latest upstream version (e.g. `gh release view -R <org>/<repo> --json tagName -q .tagName`). -->
+The current pin:
+
+```
+git -C upstream-project describe --tags
+```
+
+The latest upstream release:
+
+```
+gh release view -R n8n-io/nod --json tagName -q .tagName
+```
 
 ## Applying the bump
 
-<!-- TODO: the exact file and field to edit, including any tag-format quirks. -->
+1. Move the submodule to the new tag and stage it:
+
+   ```
+   git -C upstream-project fetch --tags
+   git -C upstream-project checkout nod-v<X.Y.Z>
+   git add upstream-project
+   ```
+
+2. Set `version` in `startos/versions/current.ts` to `<X.Y.Z>:0` (the tag without its
+   `nod-v` prefix).
+3. Diff upstream's own `Dockerfile.browser` and `Dockerfile.workspace` against the old tag
+   and carry their changes into the root Dockerfiles, keeping the `upstream-project/` prefix
+   on every `COPY` and `-o APT::Sandbox::User=root` on every `apt-get`.
+4. Check `src/server/network.ts`, `src/server/access.ts` and
+   `src/providers/environment/key-store.ts` for changes to the environment variables, token
+   format or vault-key format that `startos/main.ts` and `startos/init/onInit.ts` rely on.

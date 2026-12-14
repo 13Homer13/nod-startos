@@ -9,63 +9,156 @@
 > documentation is accurate and fully applicable — see the Documentation section of
 > `instructions.md` for links.
 
-<!--
-TODO: fill in the sections below, then delete these comments.
-
-Read Writing Service READMEs first — it is the authority on who reads this file,
-why the heading set is fixed and ordered, and what belongs in each section:
-
-  ../src/writing-readmes.md
-  https://docs.start9.com/packaging/writing-readmes.html
--->
-
 ## Table of Contents
 
-<!-- TODO: link every section present below -->
+- [Image and Container Runtime](#image-and-container-runtime)
+- [Volume and Data Layout](#volume-and-data-layout)
+- [File Models](#file-models)
+- [Dependencies](#dependencies)
+- [Network Access and Interfaces](#network-access-and-interfaces)
+- [Installation and First-Run Flow](#installation-and-first-run-flow)
+- [Actions](#actions)
+- [Tasks](#tasks)
+- [Health Checks](#health-checks)
+- [Backups and Restore](#backups-and-restore)
+- [Limitations and Differences](#limitations-and-differences)
+- [Quick Reference for AI Consumers](#quick-reference-for-ai-consumers)
 
 ## Image and Container Runtime
 
-<!-- TODO: image source, architectures, entrypoint, and the subcontainers this package runs -->
+Three images are built from the pinned `upstream-project` submodule by the Dockerfiles at
+the repository root; PostgreSQL is the stock `postgres:17-alpine` image. All are x86_64 only.
+
+| Image       | Source                 | Subcontainer    | Runs                                                         |
+| ----------- | ---------------------- | --------------- | ------------------------------------------------------------ |
+| `nod`       | `Dockerfile.server`    | `nod-sub`       | the Nod server, `tsx src/server/index.ts`, as root           |
+| `nod`       | `Dockerfile.server`    | `data-sub`      | the `data-ownership` oneshot (`chown 1000:1000` on two dirs) |
+| `browser`   | `Dockerfile.browser`   | `browser-sub`   | upstream's browser worker, `node /app/worker.mjs`            |
+| `workspace` | `Dockerfile.workspace` | `workspace-sub` | `sleep infinity`; the tool sandbox upstream `docker exec`s   |
+| `postgres`  | `postgres:17-alpine`   | `postgres-sub`  | PostgreSQL, listening on `127.0.0.1` only                    |
+
+The `nod` daemon starts after `postgres`, `browser` and `workspace` are healthy.
 
 ## Volume and Data Layout
 
-<!-- TODO -->
+| Volume     | Mounted at                                                                       | Holds                                               |
+| ---------- | -------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `main`     | `app-data` → `/nod-data` (nod); `app-data/workspaces` → `/workspace` (workspace) | Nod's data root (`NOD_DATA_ROOT`) and workspaces    |
+| `main`     | `browser-data` → `/data` (nod, browser)                                          | browser profile and the `/data/control.sock` socket |
+| `postgres` | `/var/lib/postgresql/data`                                                       | the PostgreSQL cluster                              |
+| `startos`  | not mounted in any subcontainer                                                  | `secrets.json`, `store.json`                        |
+
+`/data/control.sock` is a hardcoded upstream path: `nod` and `browser` must both mount
+`browser-data` at `/data`.
 
 ## File Models
 
-<!-- TODO: each config file the package owns — format, how it's seeded, what rewrites it, and whether a hand edit survives -->
+Both files live in the `startos` volume, are JSON, and are only ever `merge`d, so a hand
+edit survives.
+
+- **`secrets.json`**: `dbPassword` (64 hex characters) and `vaultKey` (32 random bytes,
+  base64, the format upstream's `parseCredentialKey` requires) are generated in init when
+  missing. `authToken` (43-character base64url) is created only by the **Connect to Nod**
+  action and replaced by **Reset Auth Token**. Changing any of them restarts Nod. Do not
+  change `vaultKey` on an existing install: it seals the model and app connections stored in
+  the database, and those become unreadable.
+- **`store.json`**: `primaryUrl`, written by **Set Primary URL**; `localAi` (`none`,
+  `ollama`, `llama-cpp` or `strata`), written by **Connect Local Services**.
+
+StartOS sets these environment variables on the `nod` daemon: `PORT=4310`,
+`NOD_HOST=0.0.0.0`, `NOD_DATA_ROOT=/nod-data`, `DATABASE_URL`, `NOD_POSTGRES_PASSWORD`,
+`NOD_AUTH_TOKEN`, `NOD_VAULT_KEY`, `NOD_PUBLIC_URL` (the primary URL),
+`WORKSPACE_CONTAINER=nod-workspace`, `BROWSER_CONTAINER=nod-browser`,
+`NODE_ENV=production`, `NOD_ANALYTICS_ENABLED=false`. While an engine is chosen in
+**Connect Local Services** and reachable, it also sets `LLM_PROVIDER=compatible`,
+`OPENAI_COMPATIBLE_BASE_URL=http://startos.internal:<port>/v1` and, for llama.cpp and Strata,
+`OPENAI_COMPATIBLE_API_KEY`, read from the engine's `public/credentials.json` (mounted
+read-only at `startos/dependencies/<id>` in the package's own container, and excluded from
+backups). Nod treats these as a managed connection: it appears in Settings > Models, is
+re-checked on every start, and is removed when the variables go away. Other model
+connections are made in Nod's own settings.
 
 ## Dependencies
 
-<!-- TODO: list each dependency, or "None." -->
+Ollama, llama.cpp and Strata are optional dependencies. Only the one chosen in **Connect
+Local Services** is enabled, with kind `running`, so StartOS asks for it to be installed and
+running. None is needed otherwise.
 
 ## Network Access and Interfaces
 
-<!-- TODO -->
+One interface, **Web Interface** (`ui`), served by the StartOS HTTP proxy from Nod's port 4310.
+
+Nod accepts requests only for the host of `NOD_PUBLIC_URL`, which is the address chosen
+with **Set Primary URL** (or, until one is chosen, StartOS's preferred address for the
+interface). A request for any other address of the interface, such as the LAN IP, another
+`.local` name or an onion address, gets `403 {"error":"This host is not permitted."}`. Upstream
+also requires `NOD_PUBLIC_URL` to be HTTPS, so the primary URL is always an HTTPS address.
+
+Apps connected through n8n's connection service (Gmail, Google Calendar and the other
+Composio apps) send the user back to `<primary URL>/api/apps/callback`. Upstream accepts
+that callback only on an HTTPS address whose host is a name, not an IP
+(`src/providers/composio/proxy.ts`). With an IP primary URL, such as a StartTunnel or LAN IP,
+every such app fails at once with `502 The connection provider could not complete this
+request.` Choose a `.local` or domain address as the primary URL to connect them.
 
 ## Installation and First-Run Flow
 
-<!-- TODO: what setup differs from upstream, and any ordering the user must respect -->
+Install raises a critical **Connect to Nod** task and Nod does not start until it is run.
+The action creates the authentication token and shows a sign-in link,
+`<primary URL>/#access=<token>`. Opening it posts the token to `/api/access`, which sets an
+HttpOnly cookie that holds the token; the token can also be pasted on Nod's sign-in page.
+An important **Set Primary URL** task is raised too, and stays until a URL is chosen.
 
 ## Actions
 
-<!-- TODO: each user-facing action — when to run it, what it changes, cost, repeat safety. Or "None." -->
+- **Connect to Nod** (`connect`): shows the sign-in link (with a QR code) and the token.
+  Creates the token only if none exists, so running it again to sign in another device signs
+  nothing out. Safe to repeat.
+- **Reset Auth Token** (`reset-auth-token`): replaces the token and shows the new link.
+  Because the sign-in cookie holds the token, every signed-in browser is signed out, and Nod
+  restarts.
+- **Set Primary URL** (`set-primary-url`): picks the address Nod accepts and puts in its
+  links. Nod restarts, and the other addresses then answer 403.
+- **Connect Local Services** (`connect-local-services`): chooses Ollama, llama.cpp, Strata or none as
+  Nod's managed model server; Nod restarts to apply it. If n8n is installed, the result also
+  shows n8n's bridge address, for Nod's built-in n8n app (Apps > n8n, with a token from n8n's
+  instance-level MCP settings). Safe to repeat.
 
 ## Tasks
 
-<!-- TODO: each task — what raises it, severity, what clears it. Or "None." -->
+- **Connect to Nod**, critical: raised while `secrets.json` has no `authToken` (on
+  install). Cleared by running the action.
+- **Set Primary URL**, important: raised while no primary URL is stored or the stored one is
+  no longer one of the interface's addresses. Cleared by running the action.
 
 ## Health Checks
 
-<!-- TODO: what each check probes, and what a failure means -->
+- **Database**: `pg_isready -U nod`. A brief failure on the very first start, while initdb
+  runs, is normal.
+- **Browser**: `/data/control.sock` exists. A failure means the browser worker did not start.
+- **Workspace**: `/workspace` exists. It does not show that agent tasks can use the
+  workspace (see Limitations).
+- **Web Interface**: port 4310 is listening.
 
 ## Backups and Restore
 
-<!-- TODO -->
+The `nod` database is dumped with `pg_dump` and rebuilt on restore (initdb, `pg_restore`,
+then the `nod` user's password is reset from the restored `secrets.json`). The `postgres`
+volume's files are never copied. The `main` and `startos` volumes are copied whole, so the
+auth token, the vault key and all workspaces come back with the restore.
 
 ## Limitations and Differences
 
-<!-- TODO -->
+1. **Agent tasks that need Nod's workspace or browser do not work.** Upstream runs those
+   tools with `docker exec` into the `nod-workspace` and `nod-browser` containers, and there is
+   no Docker inside a StartOS service. The `workspace` and `browser` subcontainers still run
+   (the browser worker uses memory while idle) but the server cannot reach them. Chat in the
+   web interface works.
+2. Only the primary URL works; every other address of the interface answers 403, and apps
+   that use n8n's connection service need a primary URL that is a name, not an IP.
+3. Only one AI engine on this server can be the managed model server at a time.
+4. x86_64 only: the workspace image installs a prebuilt x86_64 `rtk` binary.
+5. Analytics are disabled (`NOD_ANALYTICS_ENABLED=false`).
 
 ---
 
@@ -73,15 +166,36 @@ why the heading set is fixed and ordered, and what belongs in each section:
 
 ```yaml
 package_id: 'nod'
-image:
-architectures: []
-subcontainers: []
-volumes: {}
-file_models: []
-startos_managed_env_vars: []
-dependencies: []
-interfaces: {}
-actions: []
-tasks: []
-health_checks: []
+image: 'built from upstream-project (nod, browser, workspace) + postgres:17-alpine'
+architectures: ['x86_64']
+subcontainers:
+  ['nod-sub', 'data-sub', 'browser-sub', 'workspace-sub', 'postgres-sub']
+volumes:
+  main: 'app-data -> /nod-data, app-data/workspaces -> /workspace, browser-data -> /data'
+  postgres: '/var/lib/postgresql/data'
+  startos: 'secrets.json, store.json'
+file_models: ['startos/secrets.json', 'startos/store.json']
+startos_managed_env_vars:
+  - PORT
+  - NOD_HOST
+  - NOD_DATA_ROOT
+  - DATABASE_URL
+  - NOD_POSTGRES_PASSWORD
+  - NOD_AUTH_TOKEN
+  - NOD_VAULT_KEY
+  - NOD_PUBLIC_URL
+  - WORKSPACE_CONTAINER
+  - BROWSER_CONTAINER
+  - NODE_ENV
+  - NOD_ANALYTICS_ENABLED
+  - LLM_PROVIDER
+  - OPENAI_COMPATIBLE_BASE_URL
+  - OPENAI_COMPATIBLE_API_KEY
+dependencies: ['ollama (optional)', 'llama-cpp (optional)', 'strata (optional)']
+interfaces:
+  ui: { port: 4310, protocol: 'http, via the StartOS proxy' }
+actions:
+  ['connect', 'reset-auth-token', 'set-primary-url', 'connect-local-services']
+tasks: ['connect (critical, no auth token)', 'set-primary-url (important)']
+health_checks: ['Database', 'Browser', 'Workspace', 'Web Interface']
 ```

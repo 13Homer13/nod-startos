@@ -14,7 +14,7 @@ export const setupInterfaces = sdk.setupInterfaces(async ({ effects }) => {
   const ui = sdk.createInterface(effects, {
     name: i18n('Web Interface'),
     id: 'ui',
-    description: 'The Nod web interface',
+    description: i18n('The Nod web interface'),
     type: 'ui',
     masked: false,
     schemeOverride: null,

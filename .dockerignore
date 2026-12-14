@@ -1,4 +1,4 @@
-.git
+**/.git
 .github
 .forgejo
 **/node_modules
