@@ -117,9 +117,10 @@ also requires `NOD_PUBLIC_URL` to be HTTPS, so the primary URL is always an HTTP
 Apps connected through n8n's connection service (Gmail, Google Calendar and the other
 Composio apps) send the user back to `<primary URL>/api/apps/callback`. Upstream accepts
 that callback only on an HTTPS address whose host is a name, not an IP
-(`src/providers/composio/proxy.ts`). With an IP primary URL, such as a StartTunnel or LAN IP,
-every such app fails at once with `502 The connection provider could not complete this
-request.` Choose a `.local` or domain address as the primary URL to connect them.
+(`src/shared/managed-callback.ts`). With an IP primary URL, such as a StartTunnel or LAN IP,
+every such app fails at once with `422 Managed app sign-in cannot use this server address.`, and
+Nod logs the same message as it starts. Choose a `.local` or domain address as the primary URL to
+connect them.
 
 ### Outbound firewall
 
