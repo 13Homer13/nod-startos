@@ -1,0 +1,38 @@
+# Loaded in the network every Nod subcontainer shares. The browser (uid 1000)
+# may reach the internet, but not Nod, PostgreSQL, other services or the LAN.
+# Nod also runs as uid 1000 and is exempt through its own group, 1500.
+table inet nod
+delete table inet nod
+table inet nod {
+  set private {
+    type ipv4_addr
+    flags interval
+    elements = { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 }
+  }
+  chain output {
+    type filter hook output priority filter; policy accept;
+    meta skuid 1000 meta skgid != 1500 jump browser
+  }
+  chain browser {
+    oifname "lo" tcp dport { 4310, 5432 } reject with tcp reset
+    oifname "lo" accept
+    meta nfproto ipv6 reject
+    ip daddr $RESOLVER udp dport 53 accept
+    ip daddr $RESOLVER tcp dport 53 accept
+    ip daddr @private reject
+  }
+  # The workspace network (workspace.nft) may only be forwarded out.
+  chain input {
+    type filter hook input priority filter; policy accept;
+    iifname "nodws0" drop
+  }
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+    iifname "nodws0" oifname "eth0" accept
+    iifname "eth0" oifname "nodws0" ct state established,related accept
+  }
+  chain postrouting {
+    type nat hook postrouting priority srcnat; policy accept;
+    ip saddr 198.18.77.2 oifname "eth0" masquerade
+  }
+}

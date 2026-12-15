@@ -9,7 +9,9 @@ export const connectN8n = sdk.Action.withoutInput(
 
   async () => ({
     name: i18n('Connect n8n'),
-    description: i18n('Show the address for connecting n8n on this server to Nod.'),
+    description: i18n(
+      'Show the address for connecting n8n on this server to Nod.',
+    ),
     warning: null,
     allowedStatuses: 'any',
     group: null,
@@ -22,7 +24,9 @@ export const connectN8n = sdk.Action.withoutInput(
       return {
         version: '1',
         title: i18n('Connect n8n'),
-        message: i18n('n8n is not installed on this server. Install it, then run this action again.'),
+        message: i18n(
+          'n8n is not installed on this server. Install it, then run this action again.',
+        ),
         result: null,
       }
     return {

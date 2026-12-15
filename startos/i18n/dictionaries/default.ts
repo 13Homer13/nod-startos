@@ -43,6 +43,13 @@ const dict = {
   'Connect n8n': 31,
   'Show the address for connecting n8n on this server to Nod.': 32,
   'n8n is not installed on this server. Install it, then run this action again.': 33,
+  // main.ts
+  Database: 34,
+  'The database is not ready': 35,
+  Browser: 36,
+  'The browser is not ready': 37,
+  Workspace: 38,
+  'The workspace is not ready': 39,
 } as const
 
 /**

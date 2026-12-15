@@ -1,11 +1,28 @@
 import { i18n } from './i18n'
 import { sdk } from './sdk'
-import { uiPort } from './utils'
+import { postgresContainer, postgresEnv, uiPort } from './utils'
 import { primaryUrl } from './primaryUrl'
 import { secrets } from './fileModels/secrets'
 import { storeJson } from './fileModels/store'
 import { engineAddress, isLocalAiEngine, readEngineKey } from './localAi'
 import { localAiEngines } from './utils'
+
+const waitForEngine = `
+const { OPENAI_COMPATIBLE_BASE_URL: url, OPENAI_COMPATIBLE_API_KEY: key } = process.env
+const deadline = Date.now() + 120_000
+const ready = () =>
+  fetch(url + '/models', {
+    headers: key ? { authorization: 'Bearer ' + key } : {},
+    signal: AbortSignal.timeout(5_000),
+  }).then((r) => r.ok, () => false)
+;(async () => {
+  if (!url) return
+  while (!(await ready())) {
+    if (Date.now() > deadline) return console.info('The AI engine is not answering; starting Nod without it.')
+    await new Promise((resolve) => setTimeout(resolve, 2_000))
+  }
+})()
+`
 
 export const main = sdk.setupMain(async ({ effects }) => {
   console.info(i18n('Starting Nod!'))
@@ -35,17 +52,16 @@ export const main = sdk.setupMain(async ({ effects }) => {
     }
   }
 
-  const postgresSub = sdk.SubContainer.of(
-    effects,
-    { imageId: 'postgres' },
-    sdk.Mounts.of().mountVolume({
-      volume: sdk.volumes['postgres'],
-      subpath: null,
-      mountpoint: '/var/lib/postgresql/data',
-      readonly: false,
-    }),
-    'postgres-sub',
-  )
+  // Holds the socket on which the workspace's exec agent takes Nod's
+  // `docker exec` calls (docker-shim/).
+  const execSocket = {
+    volume: sdk.volumes['main'],
+    subpath: 'exec',
+    mountpoint: '/run/nod-exec',
+    readonly: false,
+  } as const
+
+  const postgresSub = postgresContainer(effects)
 
   const browserSub = sdk.SubContainer.of(
     effects,
@@ -62,14 +78,23 @@ export const main = sdk.setupMain(async ({ effects }) => {
   const workspaceSub = sdk.SubContainer.of(
     effects,
     { imageId: 'workspace' },
-    sdk.Mounts.of().mountVolume({
-      volume: sdk.volumes['main'],
-      // Must mirror NOD_DATA_ROOT (/nod-data -> main/app-data): the server's
-      // workspace root is app-data/workspaces (validated in providers/docker).
-      subpath: 'app-data/workspaces',
-      mountpoint: '/workspace',
-      readonly: false,
-    }),
+    sdk.Mounts.of()
+      .mountVolume({
+        volume: sdk.volumes['main'],
+        // Must mirror NOD_DATA_ROOT (/nod-data -> main/app-data): the server's
+        // workspace root is app-data/workspaces (validated in providers/docker).
+        subpath: 'app-data/workspaces',
+        mountpoint: '/workspace',
+        readonly: false,
+      })
+      // Upstream promises the agent that its installs here survive restarts.
+      .mountVolume({
+        volume: sdk.volumes['main'],
+        subpath: 'workspace-tools',
+        mountpoint: '/home/node',
+        readonly: false,
+      })
+      .mountVolume(execSocket),
     'workspace-sub',
   )
 
@@ -88,7 +113,8 @@ export const main = sdk.setupMain(async ({ effects }) => {
         subpath: 'browser-data',
         mountpoint: '/data',
         readonly: false,
-      }),
+      })
+      .mountVolume(execSocket),
     'nod-sub',
   )
 
@@ -104,8 +130,14 @@ export const main = sdk.setupMain(async ({ effects }) => {
       })
       .mountVolume({
         volume: sdk.volumes['main'],
-        subpath: 'app-data/workspaces',
-        mountpoint: '/workspace',
+        subpath: 'app-data',
+        mountpoint: '/nod-data',
+        readonly: false,
+      })
+      .mountVolume({
+        volume: sdk.volumes['main'],
+        subpath: 'workspace-tools',
+        mountpoint: '/home/node',
         readonly: false,
       }),
     'data-sub',
@@ -116,20 +148,16 @@ export const main = sdk.setupMain(async ({ effects }) => {
       subcontainer: postgresSub,
       exec: {
         command: sdk.useEntrypoint(['--listen_addresses=127.0.0.1']),
-        env: {
-          POSTGRES_USER: 'nod',
-          POSTGRES_PASSWORD: store.dbPassword,
-          POSTGRES_DB: 'nod',
-        },
+        env: postgresEnv(store.dbPassword),
       },
       ready: {
-        display: 'Database',
+        display: i18n('Database'),
         fn: () =>
           sdk.healthCheck.runHealthScript(
             ['pg_isready', '-U', 'nod'],
             postgresSub,
             {
-              errorMessage: 'PostgreSQL is not ready',
+              errorMessage: i18n('The database is not ready'),
             },
           ),
       },
@@ -137,45 +165,85 @@ export const main = sdk.setupMain(async ({ effects }) => {
     })
     .addOneshot('data-ownership', {
       subcontainer: dataSub,
-      exec: { command: ['chown', '1000:1000', '/data', '/workspace'] },
+      // Not recursive: Nod's bots own their files in the workspaces. -h, because
+      // the AI can swap its own folders for links.
+      exec: {
+        command: [
+          'sh',
+          '-c',
+          'mkdir -p /nod-data/workspaces /home/node/.local/bin && chown -h 1000:1000 /data /nod-data /nod-data/workspaces /home/node /home/node/.local /home/node/.local/bin',
+        ],
+      },
       requires: [],
+    })
+    .addDaemon('workspace', {
+      subcontainer: workspaceSub,
+      // Root only to build the workspace's network and switch users; every
+      // command it runs is unprivileged. A full path, because PATH there
+      // includes a folder the AI can write to.
+      exec: {
+        command: ['/usr/local/bin/node', '/opt/nod-exec/agent.mjs', 'serve'],
+        user: 'root',
+      },
+      ready: {
+        display: i18n('Workspace'),
+        // From Nod's side: workspace users may not open the exec socket.
+        fn: () =>
+          sdk.healthCheck.runHealthScript(
+            [
+              'docker',
+              ...'exec -i --user node --workdir /var/tmp nod-workspace'.split(
+                ' ',
+              ),
+              '/usr/bin/python3',
+              '-c',
+              'pass',
+            ],
+            nodSub,
+            {
+              errorMessage: i18n('The workspace is not ready'),
+            },
+          ),
+      },
+      requires: ['data-ownership'],
     })
     .addDaemon('browser', {
       subcontainer: browserSub,
       exec: { command: ['node', '/app/worker.mjs'] },
       ready: {
-        display: 'Browser',
+        display: i18n('Browser'),
         fn: () =>
           sdk.healthCheck.runHealthScript(
             ['test', '-S', '/data/control.sock'],
             browserSub,
             {
-              errorMessage: 'The browser is not ready',
+              errorMessage: i18n('The browser is not ready'),
             },
           ),
       },
-      requires: ['data-ownership'],
+      // The workspace agent loads the firewall the browser runs behind.
+      requires: ['data-ownership', 'workspace'],
     })
-    .addDaemon('workspace', {
-      subcontainer: workspaceSub,
-      exec: { command: ['sleep', 'infinity'] },
-      ready: {
-        display: 'Workspace',
-        fn: () =>
-          sdk.healthCheck.runHealthScript(
-            ['test', '-d', '/workspace'],
-            workspaceSub,
-            {
-              errorMessage: 'The workspace is not ready',
-            },
-          ),
+    .addOneshot('ai-engine', {
+      subcontainer: dataSub,
+      // Nod checks a managed model server only once, as it starts, so after a
+      // server reboot it would miss an engine that is still loading. Bounded:
+      // Nod starts without the engine when it stays away.
+      exec: {
+        command: ['node', '-e', waitForEngine],
+        env: localAiEnv,
       },
-      requires: ['data-ownership'],
+      requires: [],
     })
     .addDaemon('nod', {
       subcontainer: nodSub,
       exec: {
         command: ['/app/node_modules/.bin/tsx', '/app/src/server/index.ts'],
+        cwd: '/app',
+        // Shares the workspace's uid, as upstream does, so both can use its
+        // files. Group 1500 is Nod's alone: it opens the exec socket and passes
+        // the browser's firewall (docker-shim/service.nft).
+        user: '1000:1500',
         env: {
           PORT: String(uiPort),
           NOD_HOST: '0.0.0.0',
@@ -200,6 +268,6 @@ export const main = sdk.setupMain(async ({ effects }) => {
             errorMessage: i18n('The web interface is not ready'),
           }),
       },
-      requires: ['postgres', 'browser', 'workspace'],
+      requires: ['postgres', 'browser', 'workspace', 'ai-engine'],
     })
 })

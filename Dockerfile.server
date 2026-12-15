@@ -11,6 +11,11 @@ COPY upstream-project/ ./
 
 RUN pnpm exec vite build
 
+# Nod reaches its workspace and browser through `docker exec`; see docker-shim/.
+COPY --chmod=555 docker-shim/client.mjs docker-shim/protocol.mjs /opt/nod-exec/
+RUN node_modules/.bin/esbuild src/providers/container-browser/bridge.ts --bundle --platform=node --format=esm --outfile=/opt/nod-exec/bridge.mjs \
+    && ln -s /opt/nod-exec/client.mjs /usr/local/bin/docker
+
 EXPOSE 4310
 
 CMD ["/app/node_modules/.bin/tsx", "/app/src/server/index.ts"]

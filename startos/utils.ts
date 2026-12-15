@@ -1,3 +1,6 @@
+import { T } from '@start9labs/start-sdk'
+import { sdk } from './sdk'
+
 export const uiPort = 4310
 
 // AI engines on the same server that Nod can use as its managed
@@ -43,3 +46,23 @@ export const n8nHost = {
 // Where dependencies' public volumes are mounted in the package's JS
 // container. Excluded from backups (startos/backups.ts).
 export const dependencyMountDir = 'dependencies'
+
+// Shared by main and the install-time database setup (init/onInit.ts).
+export const postgresContainer = (effects: T.Effects) =>
+  sdk.SubContainer.of(
+    effects,
+    { imageId: 'postgres' },
+    sdk.Mounts.of().mountVolume({
+      volume: sdk.volumes['postgres'],
+      subpath: null,
+      mountpoint: '/var/lib/postgresql/data',
+      readonly: false,
+    }),
+    'postgres-sub',
+  )
+
+export const postgresEnv = (password: string) => ({
+  POSTGRES_USER: 'nod',
+  POSTGRES_PASSWORD: password,
+  POSTGRES_DB: 'nod',
+})

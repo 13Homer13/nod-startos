@@ -36,3 +36,8 @@ gh release view -R n8n-io/nod --json tagName -q .tagName
 4. Check `src/server/network.ts`, `src/server/access.ts` and
    `src/providers/environment/key-store.ts` for changes to the environment variables, token
    format or vault-key format that `startos/main.ts` and `startos/init/onInit.ts` rely on.
+5. Check what the stand-in `docker` depends on (`docker-shim/`):
+   - every `docker` call in `src/providers/docker/command.ts` and
+     `src/providers/container-browser/index.ts`: its arguments, users, uid ranges, `--env` names and
+     working folders must match `parse` and `identity` in `agent.mjs`, and `client.mjs`;
+   - the blocked ranges in `src/providers/docker/workspace-network.sh` must match both `.nft` files.

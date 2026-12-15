@@ -29,15 +29,33 @@
 Three images are built from the pinned `upstream-project` submodule by the Dockerfiles at
 the repository root; PostgreSQL is the stock `postgres:17-alpine` image. All are x86_64 only.
 
-| Image       | Source                 | Subcontainer    | Runs                                                         |
-| ----------- | ---------------------- | --------------- | ------------------------------------------------------------ |
-| `nod`       | `Dockerfile.server`    | `nod-sub`       | the Nod server, `tsx src/server/index.ts`, as root           |
-| `nod`       | `Dockerfile.server`    | `data-sub`      | the `data-ownership` oneshot (`chown 1000:1000` on two dirs) |
-| `browser`   | `Dockerfile.browser`   | `browser-sub`   | upstream's browser worker, `node /app/worker.mjs`            |
-| `workspace` | `Dockerfile.workspace` | `workspace-sub` | `sleep infinity`; the tool sandbox upstream `docker exec`s   |
-| `postgres`  | `postgres:17-alpine`   | `postgres-sub`  | PostgreSQL, listening on `127.0.0.1` only                    |
+| Image       | Source                 | Subcontainer    | Runs                                                      |
+| ----------- | ---------------------- | --------------- | --------------------------------------------------------- |
+| `nod`       | `Dockerfile.server`    | `nod-sub`       | the Nod server, `tsx src/server/index.ts`, as `1000:1500` |
+| `nod`       | `Dockerfile.server`    | `data-sub`      | the `data-ownership` and `ai-engine` oneshots             |
+| `browser`   | `Dockerfile.browser`   | `browser-sub`   | upstream's browser worker, `node /app/worker.mjs`         |
+| `workspace` | `Dockerfile.workspace` | `workspace-sub` | the exec agent, `docker-shim/agent.mjs`, as root          |
+| `postgres`  | `postgres:17-alpine`   | `postgres-sub`  | PostgreSQL, listening on `127.0.0.1` only                 |
 
-The `nod` daemon starts after `postgres`, `browser` and `workspace` are healthy.
+The `nod` daemon starts after `postgres`, `browser` and `workspace` are healthy and the
+`ai-engine` oneshot has finished. That oneshot waits up to two minutes for the engine chosen in
+**Connect Local Services** to answer, because Nod checks it only once, as it starts.
+
+### The stand-in `docker` command
+
+Nod runs its tools with `docker exec` into `nod-workspace` and `nod-browser`. A StartOS service
+has no Docker, so `docker` in the `nod` image is `docker-shim/client.mjs`:
+
+- **Browser calls** run upstream's bridge in `nod-sub`; it talks to the worker over
+  `/data/control.sock`.
+- **Workspace calls** go to the exec agent in `workspace-sub` over `/run/nod-exec/agent.sock`. The
+  agent accepts only the call forms, users and folders Nod uses. It drops to the requested user with
+  no capabilities, no extra groups and no-new-privileges. The socket's folder is open to group 1500
+  only, which is Nod's.
+
+Users: the main agent runs as 1000, connected apps as 20000-59999 (group 1002), and bots as
+2000-19999 (group 1003). Nod numbers bots from 100000, which a StartOS container does not have, so
+the agent subtracts 98000; bot 18001 and later are refused.
 
 ## Volume and Data Layout
 
@@ -45,6 +63,8 @@ The `nod` daemon starts after `postgres`, `browser` and `workspace` are healthy.
 | ---------- | -------------------------------------------------------------------------------- | --------------------------------------------------- |
 | `main`     | `app-data` → `/nod-data` (nod); `app-data/workspaces` → `/workspace` (workspace) | Nod's data root (`NOD_DATA_ROOT`) and workspaces    |
 | `main`     | `browser-data` → `/data` (nod, browser)                                          | browser profile and the `/data/control.sock` socket |
+| `main`     | `workspace-tools` → `/home/node` (workspace)                                     | programs and packages Nod installs for itself       |
+| `main`     | `exec` → `/run/nod-exec` (nod, workspace)                                        | the exec agent's socket                             |
 | `postgres` | `/var/lib/postgresql/data`                                                       | the PostgreSQL cluster                              |
 | `startos`  | not mounted in any subcontainer                                                  | `secrets.json`, `store.json`                        |
 
@@ -101,9 +121,23 @@ that callback only on an HTTPS address whose host is a name, not an IP
 every such app fails at once with `502 The connection provider could not complete this
 request.` Choose a `.local` or domain address as the primary URL to connect them.
 
+### Outbound firewall
+
+Upstream keeps the workspace off private networks, and this package does the same:
+
+- **Workspace**: has its own network namespace, joined to the service by the `nodws0` link
+  (198.18.77.0/30) and masqueraded. It reaches the internet and the server's DNS resolver; private
+  IPv4 ranges and all IPv6 are blocked (`docker-shim/workspace.nft`).
+- **Browser** (uid 1000, any group but 1500): shares the service's network. Private ranges, IPv6,
+  Nod's port and PostgreSQL are blocked (`docker-shim/service.nft`).
+- **The Nod server** itself is not restricted, so it can reach local AI engines and n8n.
+
+Nod's tools therefore cannot open your router, other services or anything else on the LAN.
+
 ## Installation and First-Run Flow
 
-Install raises a critical **Connect to Nod** task and Nod does not start until it is run.
+Install creates the empty `nod` database, so a backup works even before the first start. It also
+raises a critical **Connect to Nod** task, and Nod does not start until it is run.
 The action creates the authentication token and shows a sign-in link,
 `<primary URL>/#access=<token>`. Opening it posts the token to `/api/access`, which sets an
 HttpOnly cookie that holds the token; the token can also be pasted on Nod's sign-in page.
@@ -136,27 +170,23 @@ An important **Set Primary URL** task is raised too, and stays until a URL is ch
 
 ## Health Checks
 
-- **Database**: `pg_isready -U nod`. A brief failure on the very first start, while initdb
-  runs, is normal.
+- **Database**: `pg_isready -U nod`.
 - **Browser**: `/data/control.sock` exists. A failure means the browser worker did not start.
-- **Workspace**: `/workspace` exists. It does not show that agent tasks can use the
-  workspace (see Limitations).
+- **Workspace**: a command runs through the stand-in `docker`, the way Nod runs its own. A failure
+  means the agent or its network did not start; Nod does not start without them.
 - **Web Interface**: port 4310 is listening.
 
 ## Backups and Restore
 
 The `nod` database is dumped with `pg_dump` and rebuilt on restore (initdb, `pg_restore`,
 then the `nod` user's password is reset from the restored `secrets.json`). The `postgres`
-volume's files are never copied. The `main` and `startos` volumes are copied whole, so the
+volume's files are never copied. The `main` (except its sockets) and `startos` volumes are copied, so the
 auth token, the vault key and all workspaces come back with the restore.
 
 ## Limitations and Differences
 
-1. **Agent tasks that need Nod's workspace or browser do not work.** Upstream runs those
-   tools with `docker exec` into the `nod-workspace` and `nod-browser` containers, and there is
-   no Docker inside a StartOS service. The `workspace` and `browser` subcontainers still run
-   (the browser worker uses memory while idle) but the server cannot reach them. Chat in the
-   web interface works.
+1. Nod's workspace and browser cannot reach the local network or other services (see Outbound
+   firewall), and have no IPv6.
 2. Only the primary URL works; every other address of the interface answers 403, and apps
    that use n8n's connection service need a primary URL that is a name, not an IP.
 3. Only one AI engine on this server can be the managed model server at a time.
@@ -174,7 +204,7 @@ architectures: ['x86_64']
 subcontainers:
   ['nod-sub', 'data-sub', 'browser-sub', 'workspace-sub', 'postgres-sub']
 volumes:
-  main: 'app-data -> /nod-data, app-data/workspaces -> /workspace, browser-data -> /data'
+  main: 'app-data -> /nod-data, app-data/workspaces -> /workspace, browser-data -> /data, workspace-tools -> /home/node, exec -> /run/nod-exec'
   postgres: '/var/lib/postgresql/data'
   startos: 'secrets.json, store.json'
 file_models: ['startos/secrets.json', 'startos/store.json']
@@ -198,7 +228,13 @@ dependencies: ['ollama (optional)', 'llama-cpp (optional)', 'strata (optional)']
 interfaces:
   ui: { port: 4310, protocol: 'http, via the StartOS proxy' }
 actions:
-  ['connect', 'reset-auth-token', 'set-primary-url', 'connect-local-services', 'connect-n8n']
+  [
+    'connect',
+    'reset-auth-token',
+    'set-primary-url',
+    'connect-local-services',
+    'connect-n8n',
+  ]
 tasks: ['connect (critical, no auth token)', 'set-primary-url (important)']
 health_checks: ['Database', 'Browser', 'Workspace', 'Web Interface']
 ```

@@ -1,8 +1,7 @@
 # Nod
 
 Nod is a personal AI agent you chat with in your browser, using the AI model you choose.
-On StartOS it is a preview: chat works, but tasks that need Nod's own workspace or web
-browser (running tools, browsing real websites) do not run yet.
+It can run commands, work with files and browse the web for you.
 
 ## Documentation
 
@@ -14,6 +13,8 @@ browser (running tools, browsing real websites) do not run yet.
 - A **Web Interface** that you sign in to with a link or token from the **Connect to Nod**
   action.
 - Nod's database, settings and files, kept on your server and included in StartOS backups.
+- A private workspace and web browser for Nod. They can reach the internet, but not your home
+  network or the other services on your server.
 
 ## Getting set up
 
@@ -32,6 +33,9 @@ browser (running tools, browsing real websites) do not run yet.
 Run **Connect Local Services** and pick Ollama, llama.cpp or Strata. Nod restarts, and the engine's
 models show up in **Settings → Models**. The engine must be installed and running; StartOS
 tells you if it isn't. Pick **None** to stop using it.
+
+When Nod starts, it waits up to two minutes for the engine. If the model still shows as
+disconnected, restart Nod once the engine is running.
 
 ## Connect n8n on this server
 

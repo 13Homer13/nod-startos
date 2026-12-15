@@ -20,7 +20,13 @@ export const { createBackup, restoreInit } = sdk.setupBackups(async () =>
       return pw
     },
   })
-    .addVolume('main')
+    // Sockets, recreated on every start.
+    .addVolume('main', {
+      backupOptions: {
+        delete: true,
+        exclude: ['/exec/', '/browser-data/control.sock'],
+      },
+    })
     // Engines' public volumes are mounted here; their keys stay out of the backup.
     .addVolume('startos', {
       backupOptions: { delete: true, exclude: [`/${dependencyMountDir}/`] },

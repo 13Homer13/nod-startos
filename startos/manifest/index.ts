@@ -35,6 +35,4 @@ export const manifest = setupManifest({
       arch: ['x86_64'],
     },
   },
-  userspaceFilesystems: true,
-  virtualNetworking: true,
 })
